@@ -1,0 +1,277 @@
+# GitHub Actions CI/CD Pipeline
+# Runs on every push and pull request to main/milestone branches
+# Simplified version without artifacts to avoid storage quota issues
+
+name: CI/CD Pipeline (No Artifacts)
+
+on:
+  push:
+    branches: [main, milestone3, milestone4, milestone5]
+  pull_request:
+    branches: [main, milestone3, milestone4, milestone5]
+
+env:
+  IMAGE_NAME: skincare-api
+  COVERAGE_THRESHOLD: 60
+
+jobs:
+  # ==================== CODE QUALITY STAGE ====================
+  lint-and-format:
+    name: Code Quality Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Backend API Docker image
+        run: |
+          docker build \
+            --build-arg BUILD_TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ") \
+            -t ${{ env.IMAGE_NAME }}:${{ github.sha }} \
+            -f src/api-service/Dockerfile \
+            src/api-service/
+
+      - name: Run Black formatter check
+        run: |
+          docker run --rm \
+            -v ${{ github.workspace }}:/app \
+            -w /app \
+            -e PYTHONPATH=/app/src/api-service \
+            ${{ env.IMAGE_NAME }}:${{ github.sha }} \
+            black --check --line-length 120 src/api-service/
+        continue-on-error: false
+
+      - name: Run Flake8 linter
+        run: |
+          docker run --rm \
+            -v ${{ github.workspace }}:/app \
+            -w /app \
+            -e PYTHONPATH=/app/src/api-service \
+            ${{ env.IMAGE_NAME }}:${{ github.sha }} \
+            flake8 --max-line-length=120 --extend-ignore=E203,W503 src/api-service/
+        continue-on-error: true
+
+  # ==================== UNIT TESTS STAGE ====================
+  unit-tests:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Backend API Docker image
+        run: |
+          docker build \
+            --build-arg BUILD_TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ") \
+            -t ${{ env.IMAGE_NAME }}:${{ github.sha }} \
+            -f src/api-service/Dockerfile \
+            src/api-service/
+
+      - name: Run unit tests with coverage
+        run: |
+          docker run --rm \
+            -v ${{ github.workspace }}:/app \
+            -w /app \
+            -e PYTHONPATH=/app/src/api-service \
+            -e COVERAGE_FILE=/tmp/.coverage \
+            -e GOOGLE_GENAI_USE_VERTEXAI=false \
+            -e GCP_PROJECT=test-project \
+            -e BUCKET_NAME=test-bucket \
+            -e RAG_CORPUS=test-corpus \
+            ${{ env.IMAGE_NAME }}:${{ github.sha }} \
+            pytest tests/unit/ \
+            -v \
+            --tb=short \
+            --cov=src/api-service \
+            --cov-report=term-missing
+
+  # ==================== INTEGRATION TESTS STAGE ====================
+  integration-tests:
+    name: Integration Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Backend API Docker image
+        run: |
+          docker build \
+            --build-arg BUILD_TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ") \
+            -t ${{ env.IMAGE_NAME }}:${{ github.sha }} \
+            -f src/api-service/Dockerfile \
+            src/api-service/
+
+      - name: Run integration tests with coverage
+        run: |
+          docker run --rm \
+            -v ${{ github.workspace }}:/app \
+            -w /app \
+            -e PYTHONPATH=/app/src/api-service \
+            -e COVERAGE_FILE=/tmp/.coverage \
+            -e GOOGLE_GENAI_USE_VERTEXAI=false \
+            -e GCP_PROJECT=test-project \
+            -e BUCKET_NAME=test-bucket \
+            -e RAG_CORPUS=test-corpus \
+            ${{ env.IMAGE_NAME }}:${{ github.sha }} \
+            pytest tests/integration/ \
+            -v \
+            --tb=short \
+            --cov=src/api-service \
+            --cov-report=term-missing
+
+  # ==================== SYSTEM TESTS STAGE ====================
+  system-tests:
+    name: System Tests (E2E)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Backend API Docker image
+        run: |
+          docker build \
+            --build-arg BUILD_TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ") \
+            -t ${{ env.IMAGE_NAME }}:${{ github.sha }} \
+            -f src/api-service/Dockerfile \
+            src/api-service/
+
+      - name: Setup GCP credentials
+        run: |
+          echo '${{ secrets.GOOGLE_APPLICATION_CREDENTIALS }}' > ${{ github.workspace }}/gcp-key.json
+
+      - name: Start API server container
+        run: |
+          docker run -d --name api-server -p 8080:8080 \
+            -v ${{ github.workspace }}:/app \
+            -w /app/src/api-service \
+            -e PYTHONPATH=/app/src/api-service \
+            -e DEV=1 \
+            -e GOOGLE_APPLICATION_CREDENTIALS=/app/gcp-key.json \
+            -e GOOGLE_GENAI_USE_VERTEXAI=false \
+            -e GCP_PROJECT=test-project \
+            -e BUCKET_NAME=test-bucket \
+            -e RAG_CORPUS=test-corpus \
+            ${{ env.IMAGE_NAME }}:${{ github.sha }} \
+            python api-service/main.py
+
+      - name: Wait for server to be ready
+        run: |
+          echo "⏳ Waiting for server to start..."
+          for i in $(seq 1 30); do
+            if curl -sS -f http://localhost:8080/health; then
+              echo "✅ Server ready"
+              break
+            fi
+            echo "⏳ Waiting... ($i/30)"
+            sleep 2
+          done
+          if ! curl -sS -f http://localhost:8080/health; then
+            echo "❌ Server failed to start"
+            docker logs api-server --tail 200
+            exit 1
+          fi
+
+      - name: Run system tests
+        run: |
+          docker exec api-server pytest /app/tests/system/ -v --tb=short
+
+      - name: Show server logs
+        if: always()
+        run: docker logs api-server
+
+      - name: Stop server container
+        if: always()
+        run: |
+          docker stop api-server || true
+          docker rm api-server || true
+
+  # ==================== FRONTEND TESTS STAGE ====================
+  frontend-tests:
+    name: Frontend Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: src/frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: src/frontend
+        run: npm ci
+
+      - name: Run ESLint
+        working-directory: src/frontend
+        run: npm run lint || true
+        continue-on-error: true
+
+      - name: Type check with TypeScript
+        working-directory: src/frontend
+        run: npx tsc --noEmit || true
+        continue-on-error: true
+
+      - name: Build frontend
+        working-directory: src/frontend
+        run: npm run build
+
+  # ==================== TEST SUMMARY ====================
+  test-summary:
+    name: Test Summary
+    runs-on: ubuntu-latest
+    needs: [lint-and-format, unit-tests, integration-tests, system-tests, frontend-tests]
+    if: always()
+    steps:
+      - name: Check test results
+        run: |
+          echo "📊 Test Results Summary:"
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          echo "Code Quality: ${{ needs.lint-and-format.result }}"
+          echo "Unit Tests: ${{ needs.unit-tests.result }}"
+          echo "Integration Tests: ${{ needs.integration-tests.result }}"
+          echo "System Tests: ${{ needs.system-tests.result }}"
+          echo "Frontend Tests: ${{ needs.frontend-tests.result }}"
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+
+          # Determine overall status
+          if [ "${{ needs.unit-tests.result }}" != "success" ] || \
+             [ "${{ needs.integration-tests.result }}" != "success" ] || \
+             [ "${{ needs.system-tests.result }}" != "success" ]; then
+            echo "❌ CI Pipeline Failed - Tests did not pass"
+            exit 1
+          else
+            echo "✅ CI Pipeline Passed - All tests successful"
+          fi
+
+      - name: Create test summary
+        if: always()
+        run: |
+          echo "## 🚀 CI/CD Pipeline Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Test Results" >> $GITHUB_STEP_SUMMARY
+          echo "| Test Type | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|-----------|--------|" >> $GITHUB_STEP_SUMMARY
+          echo "| Code Quality | ${{ needs.lint-and-format.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Unit Tests | ${{ needs.unit-tests.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Integration Tests | ${{ needs.integration-tests.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| System Tests | ${{ needs.system-tests.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "| Frontend Tests | ${{ needs.frontend-tests.result == 'success' && '✅ Passed' || '❌ Failed' }} |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Note" >> $GITHUB_STEP_SUMMARY
+          echo "- This workflow does not use GitHub Actions artifacts to avoid storage quota issues" >> $GITHUB_STEP_SUMMARY
+          echo "- Each job builds its own Docker image independently" >> $GITHUB_STEP_SUMMARY
