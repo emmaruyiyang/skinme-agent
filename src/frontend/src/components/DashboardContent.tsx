@@ -1,15 +1,17 @@
 'use client';
 
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { ChevronLeft, ChevronRight, Paperclip, Image as ImageIcon, Send, Sun, CheckCircle2, Camera, Sparkles, Cloud, CloudRain, Wind, Droplets, ShoppingBag } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Paperclip, Send, Sun, CheckCircle2, Camera, Sparkles, Cloud, CloudRain, Wind, Droplets, ShoppingBag } from 'lucide-react';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useTranslations } from '@/locales/translations';
 import { useAuth } from '@/contexts/AuthContext';
 import { useChatRequired, type ChatMessage } from '@/contexts/ChatContext';
 import Image from 'next/image';
+import { CameraCapture } from '@/components/CameraCapture';
 import ReactMarkdown from 'react-markdown';
+import { ToolCallsToggle } from '@/components/ToolCallsToggle';
 import remarkGfm from 'remark-gfm';
 import EnhancedCalendar from '@/components/EnhancedCalendar';
 import CompactCalendar from '@/components/CompactCalendar';
@@ -59,6 +61,9 @@ export function DashboardContent({ API_BASE_URL }: DashboardContentProps) {
   const [loading, setLoading] = useState(false);
   const [selectedImage, setSelectedImage] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
+  const [photoChoiceOpen, setPhotoChoiceOpen] = useState(false);
+  const closeCamera = useCallback(() => setCameraOpen(false), []);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const chatContainerRef = useRef<HTMLDivElement>(null);
 
@@ -338,16 +343,20 @@ export function DashboardContent({ API_BASE_URL }: DashboardContentProps) {
     }
   };
 
+  const selectImageFile = useCallback((file: File) => {
+    setSelectedImage(file);
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      setImagePreview(reader.result as string);
+    };
+    reader.readAsDataURL(file);
+  }, []);
+
   const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      setSelectedImage(file);
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setImagePreview(reader.result as string);
-      };
-      reader.readAsDataURL(file);
-    }
+    if (file) selectImageFile(file);
+    // Let the same file be picked again after it is removed.
+    e.target.value = '';
   };
 
   const handleSendMessage = async () => {
@@ -485,6 +494,9 @@ export function DashboardContent({ API_BASE_URL }: DashboardContentProps) {
       const products = data.result?.products || data.products;
       if (Array.isArray(products) && products.length > 0) {
         assistantMessage.products = products;
+      }
+      if (Array.isArray(data.tool_calls) && data.tool_calls.length > 0) {
+        assistantMessage.toolCalls = data.tool_calls;
       }
 
       // Stop rotating messages and replace with actual response
@@ -668,22 +680,49 @@ export function DashboardContent({ API_BASE_URL }: DashboardContentProps) {
                       <CompactCalendar />
                     </div>
 
-                    {/* Upload Prompt - Encourages users to start tracking */}
+                    {/* Photo prompt: take a photo or upload one */}
                     <div className="aspect-square w-full">
-                      <button
-                        onClick={() => fileInputRef.current?.click()}
-                        className="w-full h-full relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#f5e6ff] via-[#e6d4ff] to-[#d4b3ff] p-4 shadow-sm flex flex-col items-center justify-center cursor-pointer hover:scale-[1.02] transition-transform group"
-                      >
+                      <div className="w-full h-full relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#f5e6ff] via-[#e6d4ff] to-[#d4b3ff] p-4 shadow-sm">
                         <div className="absolute top-0 right-0 w-24 h-24 bg-white/20 rounded-full blur-2xl"></div>
                         <div className="absolute bottom-0 left-0 w-20 h-20 bg-white/10 rounded-full blur-2xl"></div>
-                        <Camera className="w-10 h-10 text-purple-900/60 mb-2 group-hover:scale-110 transition-transform" />
-                        <div className="text-xs font-medium text-purple-900/80 text-center">
-                          {language === 'zh' ? '上传照片' : 'Upload Photo'}
-                        </div>
-                        <div className="text-[10px] text-purple-900/50 text-center mt-1">
-                          {language === 'zh' ? '开始追踪进度' : 'Start tracking progress'}
-                        </div>
-                      </button>
+                        {photoChoiceOpen ? (
+                          <div className="relative h-full flex flex-col items-stretch justify-center gap-2">
+                            <button
+                              onClick={() => { setPhotoChoiceOpen(false); setCameraOpen(true); }}
+                              className="flex items-center justify-center gap-1.5 rounded-xl bg-white/80 hover:bg-white py-2 text-xs font-medium text-purple-900 transition-colors"
+                            >
+                              <Camera className="w-4 h-4" />
+                              {language === 'zh' ? '拍照' : 'Take photo'}
+                            </button>
+                            <button
+                              onClick={() => { setPhotoChoiceOpen(false); fileInputRef.current?.click(); }}
+                              className="flex items-center justify-center gap-1.5 rounded-xl bg-white/50 hover:bg-white/80 py-2 text-xs font-medium text-purple-900 transition-colors"
+                            >
+                              <Paperclip className="w-4 h-4" />
+                              {language === 'zh' ? '上传照片' : 'Upload photo'}
+                            </button>
+                            <button
+                              onClick={() => setPhotoChoiceOpen(false)}
+                              className="text-[10px] text-purple-900/50 hover:text-purple-900/80"
+                            >
+                              {language === 'zh' ? '取消' : 'Cancel'}
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            onClick={() => setPhotoChoiceOpen(true)}
+                            className="relative w-full h-full flex flex-col items-center justify-center cursor-pointer hover:scale-[1.02] transition-transform group"
+                          >
+                            <Camera className="w-10 h-10 text-purple-900/60 mb-2 group-hover:scale-110 transition-transform" />
+                            <div className="text-xs font-medium text-purple-900/80 text-center">
+                              {language === 'zh' ? '拍照或上传' : 'Take or upload photo'}
+                            </div>
+                            <div className="text-[10px] text-purple-900/50 text-center mt-1">
+                              {language === 'zh' ? '开始追踪进度' : 'Start tracking progress'}
+                            </div>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </>
                 )}
@@ -961,6 +1000,8 @@ export function DashboardContent({ API_BASE_URL }: DashboardContentProps) {
                     variant="ghost"
                     size="icon"
                     onClick={() => fileInputRef.current?.click()}
+                    aria-label={language === 'zh' ? '上传照片' : 'Upload photo'}
+                    title={language === 'zh' ? '上传照片' : 'Upload photo'}
                     className="flex-shrink-0 h-8 w-8 text-slate-400 hover:text-slate-700 hover:bg-slate-50 rounded-lg transition-colors p-0"
                   >
                     <Paperclip className="w-4.5 h-4.5" />
@@ -968,10 +1009,12 @@ export function DashboardContent({ API_BASE_URL }: DashboardContentProps) {
                   <Button
                     variant="ghost"
                     size="icon"
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => setCameraOpen(true)}
+                    aria-label={language === 'zh' ? '拍照' : 'Take photo'}
+                    title={language === 'zh' ? '拍照' : 'Take photo'}
                     className="flex-shrink-0 h-8 w-8 text-slate-400 hover:text-slate-700 hover:bg-slate-50 rounded-lg transition-colors p-0"
                   >
-                    <ImageIcon className="w-4.5 h-4.5" />
+                    <Camera className="w-4.5 h-4.5" />
                   </Button>
                   <Button
                     onClick={handleSendMessage}
@@ -1066,6 +1109,9 @@ export function DashboardContent({ API_BASE_URL }: DashboardContentProps) {
                             </div>
                           );
                         })()}
+                        {message.role === 'assistant' && (
+                          <ToolCallsToggle calls={message.toolCalls} language={language} />
+                        )}
                       </div>
                     </div>
 
@@ -1215,6 +1261,8 @@ export function DashboardContent({ API_BASE_URL }: DashboardContentProps) {
                     variant="ghost"
                     size="icon"
                     onClick={() => fileInputRef.current?.click()}
+                    aria-label={language === 'zh' ? '上传照片' : 'Upload photo'}
+                    title={language === 'zh' ? '上传照片' : 'Upload photo'}
                     className="flex-shrink-0 h-8 w-8 text-slate-400 hover:text-slate-700 hover:bg-slate-50 rounded-lg transition-colors p-0"
                   >
                     <Paperclip className="w-4.5 h-4.5" />
@@ -1222,10 +1270,12 @@ export function DashboardContent({ API_BASE_URL }: DashboardContentProps) {
                   <Button
                     variant="ghost"
                     size="icon"
-                    onClick={() => fileInputRef.current?.click()}
+                    onClick={() => setCameraOpen(true)}
+                    aria-label={language === 'zh' ? '拍照' : 'Take photo'}
+                    title={language === 'zh' ? '拍照' : 'Take photo'}
                     className="flex-shrink-0 h-8 w-8 text-slate-400 hover:text-slate-700 hover:bg-slate-50 rounded-lg transition-colors p-0"
                   >
-                    <ImageIcon className="w-4.5 h-4.5" />
+                    <Camera className="w-4.5 h-4.5" />
                   </Button>
                   <Button
                     onClick={handleSendMessage}
@@ -1315,6 +1365,13 @@ export function DashboardContent({ API_BASE_URL }: DashboardContentProps) {
           </div>
         )}
       </div>
+      <CameraCapture
+        open={cameraOpen}
+        language={language}
+        onClose={closeCamera}
+        onCapture={selectImageFile}
+        onUploadInstead={() => fileInputRef.current?.click()}
+      />
     </div>
   );
 }

@@ -180,3 +180,8 @@ references/
 frontend/.next/
 frontend/out/
 archives/
+
+# SkinMe v2 data: built or exported, never committed (course corpus is not public)
+src/api-service/data/*
+!src/api-service/data/sample/
+src/api-service/.env

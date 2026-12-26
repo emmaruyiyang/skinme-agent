@@ -12,11 +12,20 @@ export interface ChatProduct {
   imageUrl?: string;
 }
 
+export interface ToolCall {
+  name: string;
+  args: Record<string, unknown>;
+  ok: boolean;
+  summary: string[];
+  ms: number;
+}
+
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   image?: string;
   products?: ChatProduct[];
+  toolCalls?: ToolCall[];
 }
 
 interface ChatContextType {

@@ -1,0 +1,9 @@
+# Cloud Build upload. Unlike .gitignore, the built data/ files ARE uploaded (baked into the image).
+.venv/
+.env
+**/__pycache__/
+.pytest_cache/
+tests/
+data/users/
+data/raw/
+data/*.tmp

@@ -1,43 +1,25 @@
 # syntax=docker/dockerfile:1
+# SkinMe v2 API. The read-only knowledge index and product DB are baked in from data/;
+# writable user data goes to USER_DATA_URI (gs://... on Cloud Run), never the container.
 FROM python:3.12-slim-bookworm
 
-ARG DEBIAN_PACKAGES="curl"
+ENV PYTHONUNBUFFERED=1 \
+    UV_LINK_MODE=copy \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_COMPILE_BYTECODE=1 \
+    PATH="/opt/venv/bin:$PATH"
 
-ENV DEBIAN_FRONTEND=noninteractive
-ENV LANG=C.UTF-8
-ENV PYTHONUNBUFFERED=1
-ENV UV_LINK_MODE=copy
-ENV UV_PROJECT_ENVIRONMENT=/.venv
-ENV PATH="/.venv/bin:$PATH"
-
-RUN set -ex; \
-    apt-get update && \
-    apt-get install -y --no-install-recommends $DEBIAN_PACKAGES && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/* && \
-    pip install --no-cache-dir --upgrade pip && \
-    pip install uv && \
-    useradd -ms /bin/bash app -d /home/app -u 1000 && \
-    mkdir -p /app /.venv && chown -R app:app /app /.venv
-
-USER app
+COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
+RUN useradd -m -u 1000 app
 WORKDIR /app
 
-# Copy dependency files first for better layer caching
-COPY --chown=app:app pyproject.toml uv.lock* ./
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
 
-# Install dependencies in a separate layer for better caching
-# Install with test extras for CI/CD
-RUN uv sync --all-extras
+COPY skinme/ ./skinme/
+COPY data/products.db ./data/products.db
+COPY data/chroma/ ./data/chroma/
 
-# Copy agent module directly to /app
-COPY --chown=app:app agent/ ./agent/
-
-# Copy API service files
-COPY --chown=app:app api-service/main.py api-service/runner.py ./
-
-# Set PYTHONPATH to include /app
-ENV PYTHONPATH=/app
-
-# Default command - starts FastAPI service
-CMD ["python", "main.py"]
+USER app
+ENV SKINME_ENV=local PORT=8080
+CMD ["sh", "-c", "uvicorn skinme.app:app --host 0.0.0.0 --port ${PORT}"]

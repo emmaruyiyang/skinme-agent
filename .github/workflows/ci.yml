@@ -1,0 +1,42 @@
+# CI for SkinMe v2. Backend tests run on the `local` profile with fixtures:
+# no GCP credentials, no Gemini key, no network.
+name: CI
+
+on:
+  push:
+    branches: [main, v2-tool-agent]
+  pull_request:
+
+jobs:
+  api:
+    name: API lint + tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/api-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - run: uv sync --frozen --extra test
+      - run: uv run black --check skinme tests scripts
+      - run: uv run flake8 --max-line-length=120 --extend-ignore=E203,W503 skinme tests scripts
+      - run: uv run pytest --cov=skinme --cov-report=term-missing
+
+  frontend:
+    name: Frontend build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: src/frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint || true
+      - run: npm run build

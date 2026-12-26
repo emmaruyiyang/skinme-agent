@@ -1,37 +1,16 @@
-# Build stage
-FROM node:18-alpine AS build
-
+# SkinMe frontend: Next.js static export served by nginx on Cloud Run.
+# The API address is fixed at build time:
+#   docker build --build-arg NEXT_PUBLIC_API_URL=https://skinme-api-xxxx.run.app .
+FROM node:20-alpine AS build
 WORKDIR /app
-
-# Install dependencies
 COPY package.json package-lock.json ./
 RUN npm ci
-
-# Copy source files
 COPY . .
+ARG NEXT_PUBLIC_API_URL
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL NEXT_TELEMETRY_DISABLED=1
+RUN test -n "$NEXT_PUBLIC_API_URL" && npm run build
 
-# Build the Next.js app
-# Copy env file for build time
-COPY .env.production .env
-RUN npm run build
-
-# Production stage
-FROM node:18-alpine AS production
-
-WORKDIR /app
-
-# Copy built assets from build stage
-COPY --from=build /app/package.json ./package.json
-COPY --from=build /app/package-lock.json ./package-lock.json
-COPY --from=build /app/.next ./.next
-COPY --from=build /app/public ./public
-COPY --from=build /app/.env ./.env
-
-# Install only production dependencies
-RUN npm ci --only=production
-
-# Expose the listening port
-EXPOSE 3000
-
-# Run the Next.js app
-CMD ["npm", "start"]
+FROM nginx:1.27-alpine
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/out /usr/share/nginx/html
+EXPOSE 8080
